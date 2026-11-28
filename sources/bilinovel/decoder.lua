@@ -45,8 +45,13 @@ D.arithmetic=arithmetic
 function D.parameters(js)
     assert(type(js)=="string" and #js<=262144,"script limit")
     local mul,offset=js:match("var%s+[%w_$]+%s*=%s*[^;]-Number%s*%(%s*[%w_$]+%s*%)%s*,%s*([^,)]+)%s*%)%s*,%s*([^,)]+)%s*%)%s*,")
-    assert(mul and offset,"unknown chapter seed formula")
+
     local variable,a,c,mod=js:match("([%w_$]+)%s*=%s*[^;]-%(%s*%1%s*,%s*([^,)]+)%s*%)%s*,%s*([^,)]+)%s*%)%s*,%s*([^;)]+)%s*%)%s*;")
+    if not mul then
+        mul,offset=js:match("var%s+[%w_$]+%s*=%s*Number%s*%(%s*[%w_$]+%s*%)%s*%*%s*(%b())%s*%+%s*(%b())%s*,")
+        variable,a,c,mod=js:match("([%w_$]+)%s*=%s*%(%s*%1%s*%*%s*(%b())%s*%+%s*(%b())%s*%)%s*%%%s*(%b())%s*;")
+    end
+    assert(mul and offset,"unknown chapter seed formula")
     assert(variable and a and c and mod,"unknown chapter shuffle formula")
     local fixed
     for _,value,_,second in js:gmatch("var%s+([%w_$]+)%s*=%s*([^;]+);function%s+[%w_$]+%s*%(([%w_$]+),([%w_$]+)%)") do
