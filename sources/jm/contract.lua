@@ -100,7 +100,7 @@ function V.wrap(ctx,implementation,options)
             local url=type(image)=="table" and image.url or image
             local context,processors
             if options.render then
-                local bands=ctx.require("scramble").countForUrl(url)
+                local bands=ctx.require("scramble").countForUrl(url,data.scramble_id)
                 if bands>0 then context={bands=bands};processors={render={name="bands",version=1}} end
             end
             pages[i]={index=i,resource={url=url},context=context,processors=processors}

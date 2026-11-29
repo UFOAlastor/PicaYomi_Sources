@@ -19,7 +19,7 @@ local ctx = assert(ctx, "source SDK context required")
 
 local Scramble = {}
 
--- 分带规则的两个临界点
+local FIRST_SCRAMBLED_CHAPTER = 220980
 local SCRAMBLE_268850 = 268850
 local SCRAMBLE_421926 = 421926
 
@@ -29,9 +29,11 @@ local SCRAMBLE_421926 = 421926
 --                 这一点极易写错: 参考实现的 of_file_name(url, True) 带
 --                 trim_suffix=true, 即去掉扩展名后再拼进 md5。用带扩展名的
 --                 "00001.webp" 会算出完全不同的分带数, 画面依旧是错的。
-function Scramble.pieceCount(aid, filename)
+function Scramble.pieceCount(aid, filename, scramble_id)
     aid = tonumber(aid)
-    if not aid then return 0 end
+    local first = tonumber(scramble_id)
+    if not first or first <= 0 then first = FIRST_SCRAMBLED_CHAPTER end
+    if not aid or aid < first then return 0 end
     if aid < SCRAMBLE_268850 then return 10 end
 
     local x = aid < SCRAMBLE_421926 and 10 or 8
@@ -54,10 +56,10 @@ function Scramble.parseUrl(url)
 end
 
 --- URL -> 分带数 (0 = 不是正文图 / 无需处理)
-function Scramble.countForUrl(url)
+function Scramble.countForUrl(url, scramble_id)
     local aid, filename = Scramble.parseUrl(url)
     if not aid then return 0 end
-    return Scramble.pieceCount(aid, filename)
+    return Scramble.pieceCount(aid, filename, scramble_id)
 end
 
 --- 按分带数把整页重排成新的一张 (纯几何, 不碰 URL / 不碰文件)

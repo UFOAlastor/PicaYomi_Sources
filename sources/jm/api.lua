@@ -386,6 +386,9 @@ local function request(method, path, body, timeout, extra_headers, max_attempts)
         if not resp then
             last_err, transient, domain_bad = err or "网络错误", true, true
         elseif status ~= 200 then
+            if path == "/login" and status == 401 and ctx.accountRecoveryManaged then
+                return nil, ctx.error("auth_required", "账号登录被拒绝，请重新登录"), false
+            end
             last_err, transient = "HTTP " .. tostring(status), is_transient(status)
             -- 域名可能已失效, 清掉以便下次重新选择
             if status == 403 or status == 404 then
@@ -398,7 +401,13 @@ local function request(method, path, body, timeout, extra_headers, max_attempts)
                 return nil, "响应不是 JSON", false
             end
             if parsed.code ~= 200 then
-                if path=="/login" and ctx.accountRecoveryManaged then return nil,ctx.error("auth_required","账号登录被拒绝，请重新登录"),false end
+                if path == "/login" and ctx.accountRecoveryManaged then
+                    local reason = tostring(parsed.errorMsg or parsed.msg or "")
+                    if tonumber(parsed.code) == 401 or reason:find("密码错误",1,true) or reason:find("密碼錯誤",1,true) then
+                        return nil,ctx.error("auth_required","账号登录被拒绝，请重新登录"),false
+                    end
+                    return nil,ctx.error("network","登录服务暂未完成请求，请稍后重试"),false
+                end
                 return nil, parsed.errorMsg or parsed.msg or ("code=" .. tostring(parsed.code)), false
             end
             local data
@@ -1063,7 +1072,7 @@ function Api.getChapterImages(comic_id, chapter_order)
             local url = Api.pageUrl(chapter_id, name)
             if url then table.insert(images, { url = url }) end
         end
-        return { images = images, chapter_id = chapter_id }
+        return { images = images, chapter_id = chapter_id, scramble_id = tonumber(data.scramble_id) }
     end)
 end
 
@@ -1078,7 +1087,7 @@ function Api.login(username, password)
         return nil, "用户名和密码不能为空"
     end
 
-    local body = "username=" .. username .. "&password=" .. password
+    local body = "username=" .. urlencode(username) .. "&password=" .. urlencode(password)
     -- 必须走 _post: Api.post 的 401 恢复会调用 reLogin, 而 reLogin 又调 login
     local data, err = Api._post("/login", body, 20)
     if not data then
