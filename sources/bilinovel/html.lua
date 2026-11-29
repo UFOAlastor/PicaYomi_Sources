@@ -81,52 +81,63 @@ function M.new(ctx,base)
         end
         return html
     end
-    local last_search,search_cache
+    local last_search,search_cache,pending
+    local sequence=0
     local search_routes,route_order={},{}
     function H.search(keyword,page,call)
         local cache_key=keyword.."\0"..page
         if search_cache and search_cache.key==cache_key and ctx.clock.now()-search_cache.time<120 then return search_cache.html,search_cache.path end
         local route=page>1 and search_routes[keyword] or nil
         if page>1 and (not route or page>route.pages) then H.fail("invalid_response","搜索分页信息已失效，请重新搜索")end
-        if page==1 and last_search and ctx.clock.now()-last_search<5 then
-            error(ctx.error("rate_limited","两次搜索请至少间隔 5 秒",nil,nil,true),0)
+        local path=route and route.stem.."_"..page..".html" or "/search.html?searchkey="..H.encode(keyword)
+        local reply=call and call.verification
+        local form=pending
+        local submitting=reply and form and reply.id==form.id and form.path==path and ctx.clock.now()-form.created<300
+        if not submitting and page==1 and last_search and ctx.clock.now()-last_search<5 then
+            H.fail("rate_limited","两次搜索请至少间隔 5 秒",true)
         end
-        if not H.cookies.jieqiSearchTicket then
-            local headers={Referer=base.."/search.html"}
-            local landing=H.request("/search.html",call,nil,nil,headers)
-            -- Packed script tokens 0/2 are dictionary references to css/js,
-            -- including inside quoted strings; they are not endpoint values.
-            local css,js,redeem="css","js","redeem"
-            H.request("/search.html?search_guard="..css,call,nil,nil,headers)
-            local script=H.request("/search.html?search_guard="..js,call,nil,nil,headers)
-            -- The normal search page loads a script assigning one opaque,
-            -- anonymous search cookie. Parse that string; never execute it.
-            local quoted=script:match('document%.cookie%s*=%s*("jieqiSearchJs=[^"]+")')
-            if not quoted then
-                H.fail("unsupported","站点搜索需要浏览器验证，当前未取得搜索许可；请在原站确认后稍后重试")
-            end
-            local cookie=ctx.json.decode(quoted)
-            local value=cookie:match("^jieqiSearchJs=([%w%._%-]+);")
-            assert(value and #value<=1024,"invalid search cookie")
-            H.cookies.jieqiSearchJs=value
-            H.request("/search.html?search_guard="..redeem.."&r="..math.floor(ctx.clock.timestamp()*1000),call,nil,nil,headers)
-            if not H.cookies.jieqiSearchTicket then H.unsupported("站点搜索验证尚未完成，请稍后重试") end
-        end
-        last_search=ctx.clock.now()
-        local ok,html,path
-        if page>1 then
-            ok,html,path=pcall(H.request,route.stem.."_"..page..".html",call,nil,nil,{Referer=base.."/search.html"})
+        sequence=sequence+1
+        local generation=sequence
+        local cookies={}
+        for k,v in pairs(H.cookies) do cookies[k]=v end
+        local html,final
+        if submitting then
+            if type(reply.answer)~="string" or not reply.answer:match("^%w%w%w%w$") then error(form.challenge,0) end
+            pending=nil
+            cookies=form.cookies
+            html,final=H.request(path,call,"POST",form.fields.."&search_code="..H.encode(reply.answer),
+                {Referer=base..path},cookies)
         else
-            local body="searchkey="..H.encode(keyword).."&page="..page
-            ok,html,path=pcall(H.request,"/search.html",call,"POST",body,{Referer=base.."/search.html"})
+            html,final=H.request(path,call,nil,nil,nil,cookies)
         end
-        -- A ticket is consumed even when the request fails. Never reuse it.
-        H.cookies.jieqiSearchTicket=nil
-        if not ok then error(html,0)end
-        if html=="" then
-            H.cookies.jieqiSearchTicket=nil
-            error(ctx.error("rate_limited","搜索会话失效或请求过于频繁，请稍后重试",nil,nil,true),0)
+        if generation~=sequence then H.fail("cancelled","搜索已被新的请求替代") end
+        if html:match([=[name%s*=%s*["']search_code["']]=]) then
+            local doc=H.doc(html)
+            local node=H.first(doc,'form')
+            local image=H.first(node,'img#search-captcha')
+            local src=H.attr(image,"src"):gsub("&amp;","&")
+            assert(node and H.attr(node,"method"):lower()=="post" and H.attr(node,"action")=="" and
+                src:match("^/checkcode%.php%?") and H.first(node,'input[name="search_code"]'),"unexpected verification form")
+            local fields={}
+            for _,name in ipairs({"searchkey","searchtype","search_challenge"}) do
+                local value=ctx.text.htmlEntitiesToUtf8(H.attr(H.first(node,'input[name="'..name..'"]'),"value"))
+                assert(#value>0 and #value<=512 and (name~="searchkey" or value==keyword),"invalid verification form")
+                fields[#fields+1]=name.."="..H.encode(value)
+            end
+            local bytes=H.request(src,call,nil,nil,{Referer=base..path},cookies)
+            if generation~=sequence then H.fail("cancelled","搜索已被新的请求替代") end
+            if not ctx.verification then H.unsupported("请更新 PicaYomi 后输入图片验证码") end
+            local challenge=ctx.verification.image(tostring(generation),bytes,4)
+            if challenge.code=="verification_required" then
+                pending={id=challenge.id,challenge=challenge,path=path,created=ctx.clock.now(),cookies=cookies,fields=table.concat(fields,"&")}
+            end
+            error(challenge,0)
         end
+        if html:find("验证码错误",1,true) or html:find("验证码不正确",1,true) then H.fail("invalid_response","验证码有误，请重新搜索",true) end
+        if html=="" then H.fail("rate_limited","搜索会话失效或请求过于频繁，请稍后重试",true) end
+        H.cookies=cookies
+        if page==1 then last_search=ctx.clock.now() end
+        path=final
         local stem=html:match('href="(/search/[^"%s?#]+)_%d+%.html"')
         local current,pages=html:match("第%s*(%d+)%s*/%s*(%d+)%s*页")
         if stem and tonumber(current)==page and tonumber(pages) and tonumber(pages)<=1000000 then

@@ -139,3 +139,13 @@ ImageRequest 为 `{url,method="GET",headers={},timeout?}`：仅 HTTP(S)，不接
 ### 原生小说阅读与下载用途（宿主 1.2.11）
 
 宿主传给原生小说 `getChapterContent` 的 call 新增 `purpose="reading"` 或 `purpose="download"`，用于站点区分在线阅读和批量下载授权。普通源可忽略；依赖该字段执行权限检查的源必须声明最低宿主1.2.11，并拒绝缺失/未知用途。下载授权不能用公开正文可读替代；已有缓存的离线重开不发新请求。该字段不进入目录next、离线清单或凭据。
+
+## 交互式图片验证
+
+PicaYomi 1.6.10 起，API v3 源可以在前台搜索中返回 `false, nil, ctx.verification.image(id, bytes, length)`。源读取站点提供的验证图片，自行保管表单和会话。`id` 是限本次操作使用的不透明标识，`bytes` 是 JPEG、PNG 或 GIF 图片，`length` 是可选的 ASCII 字符数。图片限制为 128 KiB、1024×512 以内且最多 262144 像素。
+
+用户提交后，宿主携原参数重新调用，`call.verification` 含 `id` 和 `answer`；换图时仅含 `refresh=true`。源须核对操作、时效和标识再提交，过期时重新取图。取消后宿主结束本次等待。聚合搜索先保存其余结果，用户点击重试时再验证。会话、验证码及答案只留在内存中。
+
+换图返回新的图片验证对象和标识，宿主在原弹窗更新图片并保留输入与键盘。换图失败时用户可以在原处重试或取消。如果站点在换图请求中已返回业务结果，源直接返回成功数据，宿主接续处理。
+
+其他前台查询可复用同一流程。在宿主异步任务中使用 `require("ui.common.source_verification").run(source, operation, silent)`，让 `operation(context)` 保留原查询参数、把验证上下文传给源，并透传成功数据或结构化错误。后台预取传 `silent=true`，把需要验证的结果交回前台。带写入的操作需要先确认挑战发生在写入之前，或者有可靠的幂等保障。
