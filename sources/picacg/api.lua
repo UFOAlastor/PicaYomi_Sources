@@ -341,12 +341,19 @@ function PicacgAPI:search(http_client, headers, auth, keyword, page, sort, categ
     if cached then return true, cached end
 
     -- 注意: page 必须放在查询串, 放 body 里会被服务端忽略 (分页失效)
+    -- KOReader 的 rapidjson 会把无 __jsontype 标记的空表 {} 编成 JSON 对象 "{}"，
+    -- 导致服务端对 categories 数组字段返回 "validation error"；无分类筛选时省略该字段。
     local path = "comics/advanced-search?page=" .. page
-    local body = json.encode({
+    local payload = {
         keyword = keyword,
         sort = sort,
-        categories = categories or {},
-    })
+    }
+    if type(categories) == "table" and #categories > 0 then
+        local list = {}
+        for i = 1, #categories do list[i] = categories[i] end
+        payload.categories = list
+    end
+    local body = json.encode(payload)
 
     local data,err = self:request(http_client, headers, auth, "POST", path, body)
     if not data then return false, nil, err or "网络请求失败" end
